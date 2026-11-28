@@ -18,7 +18,7 @@ Client Request (POST /v1/lettings/workflows/execute + Idempotency-Key + X-Tenant
 │     • Fresh in_progress ─► 409 Conflict (active worker lock)            │
 │     • Stale in_progress ─► Atomic lease takeover (crash recovery)       │
 └────────────────────────────────────┬────────────────────────────────────┘
-                                     │ HTTP POST /v1/risk-gate/evaluate
+                                     │    HTTP POST /v1/risk-gate/evaluate
                                      ▼
 ┌─────────────────────────────────────────────────────────────────────────┐
 │ Python / FastAPI Risk-Gate Service (eval_guardrail_service/risk_gate.py)│
@@ -31,8 +31,11 @@ Client Request (POST /v1/lettings/workflows/execute + Idempotency-Key + X-Tenant
 ## Core Components
 
 * **TypeScript / Fastify Orchestrator (`src/server.ts`, `src/routes/workflow.ts`, `src/router/deterministicRouter.ts`):** Validates incoming workflow payloads fail-fast, enforces `Idempotency-Key` and `X-Tenant-Scope` headers, calls the risk-gate service with an `AbortController` timeout, and executes deterministic UK lettings workflow outcomes (`completed`, `queued_for_human_review`, `blocked`).
+
 * **PostgreSQL 16 Idempotency Store (`db/migrations/005_idempotency_and_concurrency.sql`, `src/db/idempotencyRepo.ts`):** Computes order-invariant SHA-256 request hashes, claims keys atomically with `INSERT ... ON CONFLICT DO NOTHING` + `SELECT ... FOR UPDATE`, returns `409 Conflict` on payload drift or active `in_progress` collisions, reclaims stale `in_progress` leases (`staleLeaseSeconds`) after worker crashes, and replays cached `JSONB` responses on completed duplicates.
+
 * **Python / FastAPI Risk-Gate Service (`eval_guardrail_service/risk_gate.py`):** Pre-strips control characters (`\x00-\x1f`) prior to regex evaluation so obfuscated injection attempts cannot bypass detection, blocks prompt-injection attempts on high-impact workflows, and enforces human-in-the-loop (HITL) escalation thresholds.
+
 * **Golden & Contract Evaluation Harness (`tests/golden/lettings_golden.json`, `tests/test_milestone5_risk_gate.py`):** Runs **16 `pytest` checks** covering UK lettings golden cases, control-character injection obfuscation, high-impact HITL confidence boundaries, canonical hash order invariance, PostgreSQL schema constraints, and orchestrator stale-lease/validation contracts.
 
 ## Risk-Gate Policy Matrix
