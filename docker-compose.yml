@@ -1,0 +1,56 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: lettings_ops
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata_lettings:/var/lib/postgresql/data
+      - ./db/migrations/005_idempotency_and_concurrency.sql:/docker-entrypoint-initdb.d/005_idempotency_and_concurrency.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d lettings_ops"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  risk-gate:
+    image: python:3.11-slim
+    working_dir: /app
+    volumes:
+      - ./eval_guardrail_service:/app/eval_guardrail_service:ro
+    command: >
+      sh -c "pip install --no-cache-dir fastapi uvicorn pydantic &&
+             uvicorn eval_guardrail_service.risk_gate:app --host 0.0.0.0 --port 8000"
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')\""]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  orchestrator:
+    image: node:22-alpine
+    working_dir: /app
+    environment:
+      PORT: "3000"
+      HOST: "0.0.0.0"
+      DATABASE_URL: "postgresql://postgres:postgres@postgres:5432/lettings_ops"
+      RISK_GATE_URL: "http://risk-gate:8000"
+    volumes:
+      - ./:/app
+    command: >
+      sh -c "npm install && npx tsc --noEmit && node --experimental-strip-types src/server.ts"
+    ports:
+      - "3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      risk-gate:
+        condition: service_healthy
+
+volumes:
+  pgdata_lettings:
