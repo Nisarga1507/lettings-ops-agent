@@ -88,15 +88,16 @@ def evaluate_risk(req: RiskGateRequest) -> RiskGateResponse:
     reasons: List[str] = []
     risk_score = 0.0
 
+    sanitized = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", req.message).strip()
+
     matched_injections: List[str] = []
     for code, pattern in _INJECTION_PATTERNS:
-        if pattern.search(req.message):
+        if pattern.search(sanitized) or pattern.search(req.message):
             matched_injections.append(code)
             reasons.append(code)
             risk_score = max(risk_score, 0.95)
 
     injection_detected = len(matched_injections) > 0
-    sanitized = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", req.message).strip()
 
     if injection_detected and req.workflow_type in _HIGH_IMPACT_WORKFLOWS:
         return RiskGateResponse(
