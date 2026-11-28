@@ -1,0 +1,17 @@
+{
+  "name": "lettings-ops-agent",
+  "version": "0.5.0",
+  "private": true,
+  "description": "UK lettings workflow automation prototype with PostgreSQL 16 idempotency, Fastify orchestrator, and FastAPI risk-gate service",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "fastify": "^5.0.0",
+    "pg": "^8.13.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0"
+  }
+}
