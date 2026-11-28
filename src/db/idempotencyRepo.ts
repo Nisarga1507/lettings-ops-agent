@@ -41,7 +41,7 @@ export function canonicalizeAndHash(method: string, path: string, body: unknown)
 }
 
 export type AcquireIdempotencyResult =
-  | { kind: "acquired"; recordId: string }
+  | { kind: "acquired"; recordId: string; reclaimedStaleLease?: boolean }
   | { kind: "replay"; httpStatus: number; payload: unknown }
   | { kind: "conflict"; statusCode: number; reason: string };
 
@@ -52,8 +52,10 @@ export async function beginIdempotentAction(
     idempotencyKey: string;
     requestHash: string;
     workerId: string;
+    staleLeaseSeconds?: number;
   }
 ): Promise<AcquireIdempotencyResult> {
+  const staleLeaseMs = Math.max(1, params.staleLeaseSeconds ?? 30) * 1000;
   const client: PoolClient = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -110,12 +112,33 @@ export async function beginIdempotentAction(
     }
 
     if (existing.status === "in_progress") {
+      const lockedAtMs = existing.locked_at ? Date.parse(existing.locked_at) : Number.NaN;
+      const isStaleLease =
+        Number.isFinite(lockedAtMs) && Date.now() - lockedAtMs >= staleLeaseMs;
+
+      if (!isStaleLease) {
+        await client.query("COMMIT");
+        return {
+          kind: "conflict",
+          statusCode: 409,
+          reason: "A workflow request with this Idempotency-Key is already in progress.",
+        };
+      }
+
+      await client.query(
+        `
+        UPDATE idempotency_keys
+        SET status = 'in_progress',
+            locked_by = $2,
+            locked_at = NOW(),
+            error_detail = NULL,
+            updated_at = NOW()
+        WHERE id = $1
+        `,
+        [existing.id, params.workerId]
+      );
       await client.query("COMMIT");
-      return {
-        kind: "conflict",
-        statusCode: 409,
-        reason: "A workflow request with this Idempotency-Key is already in progress.",
-      };
+      return { kind: "acquired", recordId: existing.id, reclaimedStaleLease: true };
     }
 
     await client.query(

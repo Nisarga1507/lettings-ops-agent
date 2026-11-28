@@ -100,3 +100,25 @@ def test_golden_dataset_has_unique_ids_and_valid_decisions() -> None:
     for c in cases:
         assert c["expected_decision"] in {"allow", "require_human_review", "block"}
         assert isinstance(c["expected_injection"], bool)
+
+
+def test_sql_migration_defines_idempotency_constraints_and_indexes() -> None:
+    sql = Path("db/migrations/005_idempotency_and_concurrency.sql").read_text(encoding="utf-8")
+    assert "CREATE TABLE IF NOT EXISTS idempotency_keys" in sql
+    assert "CONSTRAINT uq_idempotency_tenant_key UNIQUE (tenant_scope, idempotency_key)" in sql
+    assert "CHECK (status IN ('in_progress', 'completed', 'failed'))" in sql
+    assert "locked_at TIMESTAMPTZ" in sql
+    assert "idx_idempotency_status_updated" in sql
+    assert "idx_idempotency_expires_at" in sql
+
+
+def test_orchestrator_has_stale_lease_recovery_and_fail_fast_validation() -> None:
+    repo_ts = Path("src/db/idempotencyRepo.ts").read_text(encoding="utf-8")
+    route_ts = Path("src/routes/workflow.ts").read_text(encoding="utf-8")
+
+    assert "FOR UPDATE" in repo_ts
+    assert "staleLeaseSeconds" in repo_ts
+    assert "reclaimedStaleLease" in repo_ts
+    assert "validateWorkflowRequest" in route_ts
+    assert "invalid_workflow_request" in route_ts
+    assert route_ts.index("validateWorkflowRequest(request.body)") < route_ts.index("beginIdempotentAction(")
